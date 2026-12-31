@@ -1,0 +1,147 @@
+# v4 retrigger 4
+name: Build G7615AV5 voice-probe test image
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - '**.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-voip-probe-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CCACHE_COMPILERCHECK: content
+  CCACHE_SLOPPINESS: file_macro,locale,time_macros
+  CCACHE_MAXSIZE: 5G
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+
+    steps:
+      - name: Checkout ZWRT source (cross-repo)
+        uses: actions/checkout@v4
+        with:
+          repository: laozhudu/ZWRT
+          ref: voip-test-fw
+          token: ${{ secrets.ZWRT_PAT }}
+
+      - name: Show runner resources
+        run: |
+          nproc
+          free -h
+          df -h /
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /opt/az \
+            /usr/share/swift /var/lib/docker /var/lib/containerd /usr/local/go \
+            /usr/lib/jvm /usr/lib/mono /opt/microsoft
+          sudo apt-get clean
+          df -h /
+
+      - name: Add swap (8G)
+        run: |
+          sudo swapoff /swapfile 2>/dev/null || true
+          sudo rm -f /swapfile
+          sudo fallocate -l 8G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=8192
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          free -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk gettext \
+            gcc-multilib g++-multilib git gnutls-dev gperf haveged help2man intltool lib32gcc-s1 \
+            libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev \
+            libncurses-dev libpython3-dev libreadline-dev libssl-dev libtool libyaml-dev libz-dev \
+            lld llvm lrzsz mkisofs msmtp nano ninja-build p7zip p7zip-full patch pkgconf python3 \
+            python3-pip python3-ply python3-docutils python3-pyelftools python3-setuptools \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo uglifyjs upx-ucl \
+            unzip vim wget xmlto xxd zlib1g-dev zstd
+          ccache --version | head -1
+
+      - name: Feeds update/install
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Cache dl (source tarballs)
+        uses: actions/cache@v4
+        with:
+          path: dl
+          key: zwrt-dl-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            zwrt-dl-${{ github.ref_name }}-
+            zwrt-dl-
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: zwrt-ccache-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            zwrt-ccache-${{ github.ref_name }}-
+            zwrt-ccache-
+      - name: Configure G7615AV5 + TDM/SPI probe packages
+        run: |
+          cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615av5=y
+          CONFIG_DEVEL=y
+          CONFIG_CCACHE=y
+          CONFIG_PACKAGE_kmod-input-core=y
+          CONFIG_PACKAGE_kmod-regmap-core=y
+          CONFIG_PACKAGE_kmod-regmap-mmio=y
+          CONFIG_PACKAGE_kmod-sound-core=y
+          CONFIG_PACKAGE_kmod-ac97=y
+          CONFIG_PACKAGE_kmod-sound-soc-core=y
+          CONFIG_PACKAGE_kmod-zte-zx279133-tdm=y
+          CONFIG_PACKAGE_kmod-spi-dev=y
+          CONFIG_PACKAGE_kmod-as1630-probe=y
+          CONFIG_PACKAGE_kmod-slicprobe=y
+          CONFIG_PACKAGE_spi-tools=y
+          EOF
+          make defconfig
+          grep -E '^CONFIG_PACKAGE_kmod-(sound-core|sound-soc-core|zte-zx279133-tdm|spi-dev|spi-tools)|^CONFIG_TARGET_zte_zx279133_DEVICE' .config; grep -q '^CONFIG_PACKAGE_kmod-zte-zx279133-tdm=y' .config || (echo 'tdm kmod missing!'; exit 1); grep -q '^CONFIG_PACKAGE_kmod-as1630-probe=y' .config || (echo 'probe kmod missing!'; exit 1); grep -q '^CONFIG_PACKAGE_kmod-slicprobe=y' .config || (echo 'slicprobe missing!'; exit 1)
+
+      - name: Download sources
+        run: make download -j8 V=s || make download -j1 V=s
+
+      - name: Build
+        run: make -j$(nproc) V=s || make -j1 V=s
+
+      - name: ccache stats
+        run: ccache -s || true
+
+      - name: Collect artifacts
+        run: |
+          set -e
+          ls -la bin/targets/zte/zx279133/ || true
+          mkdir -p out
+          cp -v bin/targets/zte/zx279133/*zte_g7615av5* out/ 2>/dev/null || true
+          cp -v bin/targets/zte/zx279133/*.json out/ 2>/dev/null || true
+          find build_dir -name 'as1630_probe.ko' -o -name 'snd-soc-zx279133-tdm.ko' -o -name 'slicprobe.ko' | xargs -r -I{} cp -v {} out/ || true
+          ls -la out/
+          (grep -iE 'kmod-zte-zx279133-tdm|kmod-spi-dev|kmod-sound' bin/targets/zte/zx279133/*.manifest 2>/dev/null || true)
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zte_g7615av5-voip-probe
+          path: out/*
+          if-no-files-found: error
+          retention-days: 14
