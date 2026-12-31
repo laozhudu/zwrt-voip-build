@@ -114,9 +114,13 @@ jobs:
           CONFIG_PACKAGE_kmod-as1630-probe=y
           CONFIG_PACKAGE_kmod-slicprobe=y
           CONFIG_PACKAGE_spi-tools=y
+          CONFIG_PACKAGE_zte-iptv-msd=y
+          CONFIG_PACKAGE_zte-iptv-omcproxy=y
+          CONFIG_PACKAGE_luci-app-zte-iptv=y
           EOF
           make defconfig
           grep -E '^CONFIG_PACKAGE_kmod-(sound-core|sound-soc-core|zte-zx279133-tdm|spi-dev|spi-tools)|^CONFIG_TARGET_zte_zx279133_DEVICE' .config; grep -q '^CONFIG_PACKAGE_kmod-zte-zx279133-tdm=y' .config || (echo 'tdm kmod missing!'; exit 1); grep -q '^CONFIG_PACKAGE_kmod-as1630-probe=y' .config || (echo 'probe kmod missing!'; exit 1); grep -q '^CONFIG_PACKAGE_kmod-slicprobe=y' .config || (echo 'slicprobe missing!'; exit 1)
+          grep -q '^CONFIG_PACKAGE_zte-iptv-msd=y' .config || (echo 'msd missing!'; exit 1); grep -q '^CONFIG_PACKAGE_zte-iptv-omcproxy=y' .config || (echo 'omcproxy missing!'; exit 1)
 
       - name: Download sources
         run: make download -j8 V=s || make download -j1 V=s
