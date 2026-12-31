@@ -30,8 +30,8 @@ jobs:
       - name: Checkout ZWRT source (cross-repo)
         uses: actions/checkout@v4
         with:
-          repository: laozhudu/ZWRT
-          ref: voip-test-fw
+          repository: laozhudu/ZWRT-Mod
+          ref: voice-mod
           token: ${{ secrets.ZWRT_PAT }}
 
       - name: Show runner resources
